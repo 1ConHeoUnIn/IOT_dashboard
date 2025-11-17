@@ -1,0 +1,821 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Dashboard IoT</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    
+    <style>
+        :root {
+            --primary-color: #20c997;
+            --primary-hover: #1aab8a;
+            --bg-dark: #1a202c;
+            --bg-surface: #2d3748;
+            --border-color: #4a5568;
+            --text-primary: #edf2f7;
+            --text-secondary: #a0aec0;
+            --danger-color: #e53e3e;
+            --danger-hover: #c53030;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg-dark); 
+            color: var(--text-primary); 
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            margin: 0;
+            transition: all 0.3s ease;
+        }
+        .header {
+            width: 100%;
+            background-color: var(--bg-surface); 
+            padding: 15px 30px;
+            border-bottom: 1px solid var(--border-color); 
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-shrink: 0;
+            box-sizing: border-box;
+        }
+        .header-left {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+        .header h1 { font-size: 24px; color: var(--text-primary); margin: 0; }
+        .header-controls { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+        .header-buttons { display: flex; gap: 10px; }
+        .header-btn { padding: 10px 15px; font-size: 14px; font-weight: 600; background-color: var(--primary-color); color: white; border: none; border-radius: 5px; cursor: pointer; transition: background-color 0.2s; }
+        .header-btn:hover { background-color: var(--primary-hover); }
+        #connection-status { font-weight: 600; font-size: 14px; color: var(--text-secondary); }
+        .status-dot { height: 12px; width: 12px; border-radius: 50%; display: inline-block; margin-right: 8px; background-color: #dc3545; }
+        .status-dot.connected { background-color: #28a745; }
+        .main-content { display: flex; flex-direction: row; width: 100%; height: 100%; overflow: hidden; }
+        
+        /* === PID Controls (Sidebar) === */
+        .pid-controls { 
+            width: 350px; 
+            flex-shrink: 0; 
+            background-color: var(--bg-surface); 
+            border-right: 1px solid var(--border-color); 
+            padding: 20px; 
+            overflow-y: auto; 
+            display: flex; 
+            flex-direction: column; 
+            gap: 20px; 
+            box-sizing: border-box; 
+            position: relative; 
+            transition: width 0.3s ease, padding 0.3s ease, border-right 0.3s ease, transform 0.3s ease; 
+            transform: translateX(0); /* Trạng thái ban đầu */
+        }
+        
+        #hide-pid-btn {
+            width: 100%;
+            padding: 10px;
+            background-color: var(--border-color); 
+            color: var(--text-secondary);
+            border: none;
+            border-radius: 5px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            margin-top: 10px; 
+        }
+        #hide-pid-btn:hover {
+            background-color: #5a6578;
+            color: var(--text-primary);
+        }
+
+        .pid-group { border: 1px solid var(--border-color); border-radius: 8px; padding: 20px; }
+        .pid-group h3 { font-size: 20px; margin-top: 0; margin-bottom: 15px; color: var(--text-primary); }
+        .input-group { margin-bottom: 15px; }
+        .input-group label { display: block; margin-bottom: 5px; font-size: 14px; color: var(--text-secondary); }
+        .input-group input,
+        .input-group select { /* Thêm select */
+            width: 100%; 
+            padding: 10px; 
+            border: 1px solid var(--border-color); 
+            border-radius: 5px; 
+            font-size: 16px; 
+            background-color: var(--bg-dark); 
+            color: var(--text-primary); 
+            box-sizing: border-box; 
+        }
+        .send-btn { width: 100%; padding: 10px; background-color: var(--primary-color); color: white; border: none; border-radius: 5px; font-size: 16px; cursor: pointer; margin-top: 5px; }
+        .send-btn:hover { background-color: var(--primary-hover); }
+        .pid-status { font-size: 14px; margin-top: 10px; color: var(--text-secondary); min-height: 1.2em; }
+        
+        .data-display-wrapper {
+            flex-grow: 1;
+            padding: 30px;
+            display: flex;
+            flex-direction: row; 
+            justify-content: flex-start;
+            align-items: flex-start;
+            gap: 20px;
+            overflow-y: auto; 
+            flex-wrap: wrap; 
+        }
+
+        /* === Hộp Dữ liệu (Đã Sửa) === */
+        .data-box {
+            background: var(--bg-surface); 
+            border-radius: 8px;
+            padding: 20px;
+            width: auto; 
+            min-width: 260px;
+            flex-basis: 30%; 
+            max-width: 320px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            border: 1px solid var(--border-color);
+            position: relative; 
+        }
+        .data-box-header {
+            text-align: center;
+        }
+        .data-box h2 {
+            font-size: 20px;
+            color: var(--text-secondary); 
+            font-weight: 400;
+            margin-top: 0;
+            margin-bottom: 8px;
+        }
+        .data-value {
+            font-size: 60px;
+            font-weight: 600;
+            color: var(--primary-color); 
+            line-height: 1.1;
+            margin-bottom: 20px;
+            word-wrap: break-word;
+            display: block; /* Mặc định là block */
+        }
+
+        /* === (MỚI) THẺ VIDEO THAY CHO IMG === */
+        .data-stream-video {
+            width: 100%;
+            height: auto;
+            border-radius: 5px;
+            background-color: var(--bg-dark);
+            min-height: 150px;
+            display: none; /* Ẩn theo mặc định */
+            margin-bottom: 20px;
+        }
+        
+        /* Logic ẩn/hiện cho loại box (MQTT vs Stream) */
+        .data-box[data-box-type="stream"] .data-value {
+            display: none; /* Ẩn số */
+        }
+        .data-box[data-box-type="stream"] .data-stream-video {
+            display: block; /* Hiện video */
+        }
+        .data-box[data-box-type="mqtt"] .data-value {
+            display: block; /* Hiện số */
+        }
+        .data-box[data-box-type="mqtt"] .data-stream-video {
+            display: none; /* Ẩn video */
+        }
+
+        /* === NÚT BÁNH RĂNG CÀI ĐẶT === */
+        .settings-btn {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            background: none;
+            border: none;
+            color: var(--text-secondary);
+            font-size: 20px;
+            cursor: pointer;
+            padding: 5px;
+            line-height: 1;
+        }
+        .settings-btn:hover {
+            color: var(--text-primary);
+        }
+        
+        /* === Cài đặt trong Hộp Dữ liệu === */
+        .data-box-settings {
+            border-top: 1px solid var(--border-color);
+            padding-top: 15px;
+            display: none; 
+        }
+        .data-box .input-group { margin-bottom: 10px; }
+        .data-box .input-group label { font-size: 12px; margin-bottom: 3px; }
+        .data-box .input-group input,
+        .data-box .input-group select { 
+            padding: 8px; 
+            font-size: 14px; 
+        }
+        .data-box-actions { display: flex; gap: 10px; margin-top: 15px; }
+        .data-box-btn { flex-grow: 1; padding: 8px 12px; border: none; border-radius: 5px; cursor: pointer; font-size: 14px; font-weight: 600; transition: background-color 0.2s; }
+        .apply-btn { background-color: var(--primary-color); color: white; }
+        .apply-btn:hover { background-color: var(--primary-hover); }
+        .remove-btn { background-color: var(--danger-color); color: white; }
+        .remove-btn:hover { background-color: var(--danger-hover); }
+
+        .data-box.settings-visible .data-box-settings {
+            display: block; 
+        }
+        .data-box.settings-visible .data-title,
+        .data-box.settings-visible .data-value,
+        .data-box.settings-visible .settings-btn,
+        .data-box.settings-visible .data-stream-video { /* (MỚI) Ẩn cả video */
+            display: none;
+        }
+
+
+        /* === Nút Thêm Mới === */
+        .add-data-box-btn {
+            min-width: 260px;
+            max-width: 320px;
+            flex-basis: 30%;
+            height: 300px;
+            background: none;
+            border: 2px dashed var(--border-color);
+            border-radius: 8px;
+            color: var(--text-secondary);
+            font-size: 80px;
+            font-weight: 200;
+            cursor: pointer;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            transition: all 0.2s ease;
+        }
+        .add-data-box-btn:hover {
+            background: var(--bg-surface);
+            color: var(--primary-color);
+            border-color: var(--primary-color);
+        }
+        
+        /* === Modal === */
+        .modal-overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.7); justify-content: center; align-items: center; z-index: 1000; }
+        .modal-content { background: var(--bg-surface); padding: 0; border-radius: 10px; width: 90%; max-width: 500px; overflow: hidden; }
+        .modal-header { display: flex; justify-content: space-between; align-items: center; padding: 20px 30px; border-bottom: 1px solid var(--border-color); }
+        .modal-header h1 { font-size: 24px; color: var(--text-primary); margin: 0; }
+        .close-modal-btn { font-size: 24px; font-weight: bold; border: none; background: none; cursor: pointer; color: var(--text-secondary); }
+        .modal-body { padding: 30px; }
+        .modal-footer { padding: 20px 30px; border-top: 1px solid var(--border-color); background-color: var(--bg-dark); }
+        .modal-action-btn { width: 100%; padding: 12px; font-size: 16px; background-color: var(--primary-color); color: white; border: none; border-radius: 5px; cursor: pointer; }
+        .modal-action-btn:hover { background-color: var(--primary-hover); }
+
+        /* === LOGIC ẨN/HIỆN PID === */
+        body.pid-hidden .pid-controls {
+            width: 0; 
+            padding-left: 0;
+            padding-right: 0;
+            border-right: none;
+            transform: translateX(-350px);
+            overflow: hidden;
+        }
+        #show-pid-btn {
+            display: none; 
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            width: 50px;
+            height: 50px;
+            background-color: var(--primary-color);
+            color: white;
+            border: none;
+            border-radius: 50%;
+            font-size: 24px;
+            font-weight: bold;
+            cursor: pointer;
+            z-index: 999;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+            transition: all 0.2s ease;
+        }
+        #show-pid-btn:hover {
+            background-color: var(--primary-hover);
+            transform: scale(1.1);
+        }
+        body.pid-hidden #show-pid-btn {
+            display: flex; 
+            justify-content: center;
+            align-items: center;
+        }
+
+    </style>
+</head>
+<body>
+
+    <header class="header">
+        <div class="header-left">
+            <h1>Dashboard</h1>
+        </div>
+        
+        <div class="header-controls">
+            <div class="header-buttons">
+                <button class="header-btn" id="connect-settings-btn">Cài đặt Kết nối</button>
+            </div>
+            <span id="connection-status">
+                <span class="status-dot"></span>Chưa kết nối
+            </span>
+        </div>
+    </header>
+
+    <main class="main-content">
+        <aside class="pid-controls">
+            <div class="pid-group">
+                <h3>Setpoint</h3>
+                <div class="input-group">
+                    <label for="pid-setpoint">Value:</label>
+                    <input type="number" id="pid-setpoint" value="50">
+                </div>
+                <div class="input-group">
+                    <label for="setpoint-topic">Publish Topic:</label>
+                    <input type="text" id="setpoint-topic" value="pid/setpoint">
+                </div>
+                <button class="send-btn" id="send-setpoint-btn">Gửi Setpoint</button>
+                <p class="pid-status" id="setpoint-status"></p>
+            </div>
+            <div class="pid-group">
+                <h3>Kp</h3>
+                <div class="input-group">
+                    <label for="pid-kp">Value:</label>
+                    <input type="number" id="pid-kp" value="1.0" step="0.1">
+                </div>
+                <div class="input-group">
+                    <label for="kp-topic">Publish Topic:</label>
+                    <input type="text" id="kp-topic" value="pid/kp">
+                </div>
+                <button class="send-btn" id="send-kp-btn">Gửi Kp</button>
+                <p class="pid-status" id="kp-status"></p>
+            </div>
+            <div class="pid-group">
+                <h3>Ki</h3>
+                <div class="input-group">
+                    <label for="pid-ki">Value:</label>
+                    <input type="number" id="pid-ki" value="0.1" step="0.01">
+                </div>
+                <div class="input-group">
+                    <label for="ki-topic">Publish Topic:</label>
+                    <input type="text" id="ki-topic" value="pid/ki">
+                </div>
+                <button class="send-btn" id="send-ki-btn">Gửi Ki</button>
+                <p class="pid-status" id="ki-status"></p>
+            </div>
+            <div class="pid-group">
+                <h3>Kd</h3>
+                <div class="input-group">
+                    <label for="pid-kd">Value:</label>
+                    <input type="number" id="pid-kd" value="0.05" step="0.01">
+                </div>
+                <div class="input-group">
+                    <label for="kd-topic">Publish Topic:</label>
+                    <input type="text" id="kd-topic" value="pid/kd">
+                </div>
+                <button class="send-btn" id="send-kd-btn">Gửi Kd</button>
+                <p class="pid-status" id="kd-status"></p>
+            </div>
+
+            <button id="hide-pid-btn">Ẩn Panel</button>
+        </aside>
+        
+        <section class="data-display-wrapper" id="data-wrapper">
+            <button class="add-data-box-btn" id="add-data-btn">+</button>
+        </section>
+    </main>
+
+    <div id="connect-modal-overlay" class="modal-overlay">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h1>Cài đặt Kết nối</h1>
+                <button id="close-connect-modal-btn" class="close-modal-btn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="input-group">
+                    <label for="mqtt-server">MQTT Server:</label>
+                    <input type="text" id="mqtt-server" placeholder="your-host.hivemq.cloud">
+                </div>
+                <div class="input-group">
+                    <label for="mqtt-port">Port:</label>
+                    <input type="number" id="mqtt-port" value="8884">
+                </div>
+                <div class="input-group">
+                    <label for="mqtt-user">Username:</label>
+                    <input type="text" id="mqtt-user" placeholder="Nhập username...">
+                </div>
+                <div class="input-group">
+                    <label for="mqtt-pass">Password:</label>
+                    <input type="password" id="mqtt-pass" placeholder="Nhập password...">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button id="perform-connect-btn" class="modal-action-btn">
+                    Lưu & Kết nối
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <button id="show-pid-btn">&#9776;</button> 
+
+
+    <script>
+        let client = null; 
+        let dataBoxCounter = 0;
+
+        // === DOM Elements ===
+        const connectSettingsBtn = document.getElementById('connect-settings-btn');
+        const connectModalOverlay = document.getElementById('connect-modal-overlay');
+        const closeConnectModalBtn = document.getElementById('close-connect-modal-btn');
+        const performConnectBtn = document.getElementById('perform-connect-btn'); 
+        const statusElement = document.getElementById('connection-status');
+        const statusDot = statusElement.querySelector('.status-dot');
+        const serverInput = document.getElementById('mqtt-server');
+        const portInput = document.getElementById('mqtt-port');
+        const userInput = document.getElementById('mqtt-user');
+        const passInput = document.getElementById('mqtt-pass');
+        const addDataBtn = document.getElementById('add-data-btn');
+        const dataWrapper = document.getElementById('data-wrapper');
+        const sendSetpointBtn = document.getElementById('send-setpoint-btn');
+        const setpointInput = document.getElementById('pid-setpoint');
+        const setpointTopicInput = document.getElementById('setpoint-topic');
+        const setpointStatus = document.getElementById('setpoint-status');
+        const sendKpBtn = document.getElementById('send-kp-btn');
+        const kpInput = document.getElementById('pid-kp');
+        const kpTopicInput = document.getElementById('kp-topic');
+        const kpStatus = document.getElementById('kp-status');
+        const sendKiBtn = document.getElementById('send-ki-btn');
+        const kiInput = document.getElementById('pid-ki');
+        const kiTopicInput = document.getElementById('ki-topic');
+        const kiStatus = document.getElementById('ki-status');
+        const sendKdBtn = document.getElementById('send-kd-btn');
+        const kdInput = document.getElementById('pid-kd');
+        const kdTopicInput = document.getElementById('kd-topic');
+        const kdStatus = document.getElementById('kd-status');
+        const bodyEl = document.body; 
+        const hidePidBtn = document.getElementById('hide-pid-btn');
+        const showPidBtn = document.getElementById('show-pid-btn');
+
+        // === Event Listeners ===
+        connectSettingsBtn.addEventListener('click', () => { connectModalOverlay.style.display = 'flex'; });
+        closeConnectModalBtn.addEventListener('click', () => { connectModalOverlay.style.display = 'none'; });
+        performConnectBtn.addEventListener('click', applySettingsAndConnect);
+        addDataBtn.addEventListener('click', createNewDataBox);
+        addPublishListener(sendSetpointBtn, setpointTopicInput, setpointInput, setpointStatus);
+        addPublishListener(sendKpBtn, kpTopicInput, kpInput, kpStatus);
+        addPublishListener(sendKiBtn, kiTopicInput, kiInput, kiStatus);
+        addPublishListener(sendKdBtn, kdTopicInput, kdInput, kdStatus);
+        hidePidBtn.addEventListener('click', () => { bodyEl.classList.add('pid-hidden'); });
+        showPidBtn.addEventListener('click', () => { bodyEl.classList.remove('pid-hidden'); });
+
+
+        function addPublishListener(button, topicInput, valueInput, statusElement) {
+            button.addEventListener('click', () => {
+                if (client && client.connected) {
+                    const topic = topicInput.value;
+                    const message = valueInput.value; 
+                    if (!topic) {
+                        statusElement.innerText = 'Lỗi: Chưa có topic!';
+                        return;
+                    }
+                    client.publish(topic, message, (err) => {
+                        if (err) { statusElement.innerText = 'Lỗi: ' + err; } 
+                        else { statusElement.innerText = 'Đã gửi!'; setTimeout(() => { statusElement.innerText = ''; }, 3000); }
+                    });
+                } else { statusElement.innerText = 'Lỗi: Chưa kết nối!'; }
+            });
+        }
+
+        // === (MỚI) HÀM TẠO BOX - ĐÃ THAY IMG BẰNG VIDEO ===
+        function createNewDataBox() {
+            dataBoxCounter++;
+            const boxId = `data-box-${dataBoxCounter}`;
+            
+            const boxHtml = `
+                <div class="data-box" id="${boxId}" data-box-type="mqtt" data-topic="" data-stream-url="">
+                    <div class="data-box-header">
+                        <h2 class="data-title">Dữ liệu ${dataBoxCounter}</h2>
+                        
+                        <p class="data-value">--</p>
+                        
+                        <video class="data-stream-video" controls autoplay muted></video>
+                        
+                        <button class="settings-btn">⚙️</button>
+                    </div>
+                    
+                    <div class="data-box-settings">
+                        
+                        <div class="input-group">
+                            <label for="title-${boxId}">Title:</label>
+                            <input type="text" id="title-${boxId}" class="data-box-title-input" value="Dữ liệu ${dataBoxCounter}">
+                        </div>
+                        
+                        <div class="input-group">
+                            <label for="type-${boxId}">Loại Box:</label>
+                            <select id="type-${boxId}" class="data-box-type-select">
+                                <option value="mqtt" selected>MQTT Data</option>
+                                <option value="stream">Camera Stream</option>
+                            </select>
+                        </div>
+                        
+                        <div class="mqtt-settings">
+                            <div class="input-group">
+                                <label for="topic-${boxId}">Topic (Subscribe):</label>
+                                <input type="text" id="topic-${boxId}" class="data-box-topic-input" placeholder="sensors/topic">
+                            </div>
+                        </div>
+
+                        <div class="stream-settings" style="display: none;">
+                            <div class="input-group">
+                                <label for="url-${boxId}">Stream URL (HLS .m3u8):</label>
+                                <input type="text" id="url-${boxId}" class="data-box-stream-url" placeholder="http://localhost:8888/imou/index.m3u8">
+                            </div>
+                        </div>
+
+                        <div class="data-box-actions">
+                            <button class="data-box-btn apply-btn">Áp dụng</button>
+                            <button class="data-box-btn remove-btn">Xóa</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            
+            dataWrapper.insertAdjacentHTML('beforeend', boxHtml);
+            dataWrapper.appendChild(addDataBtn); 
+
+            const newBox = document.getElementById(boxId);
+
+            // === SỰ KIỆN CHO CÁC NÚT TRONG BOX ===
+            
+            // 1. Nút Bánh răng: Bật/tắt chế độ cài đặt
+            newBox.querySelector('.settings-btn').addEventListener('click', () => {
+                newBox.classList.toggle('settings-visible');
+            });
+            
+            // 2. Nút Áp dụng: Lưu cài đặt
+            newBox.querySelector('.apply-btn').addEventListener('click', () => {
+                applyBoxSettings(boxId);
+                newBox.classList.remove('settings-visible'); 
+            });
+            
+            // 3. Nút Xóa
+            newBox.querySelector('.remove-btn').addEventListener('click', () => removeDataBox(boxId));
+
+            // 4. (MỚI) Dropdown thay đổi
+            newBox.querySelector('.data-box-type-select').addEventListener('change', (e) => {
+                const type = e.target.value;
+                const settingsDiv = newBox.querySelector('.data-box-settings');
+                
+                if (type === 'mqtt') {
+                    settingsDiv.querySelector('.mqtt-settings').style.display = 'block';
+                    settingsDiv.querySelector('.stream-settings').style.display = 'none';
+                } else if (type === 'stream') {
+                    settingsDiv.querySelector('.mqtt-settings').style.display = 'none';
+                    settingsDiv.querySelector('.stream-settings').style.display = 'block';
+                }
+            });
+        }
+
+        // === (MỚI) HÀM ÁP DỤNG CÀI ĐẶT - ĐÃ CẬP NHẬT LOGIC STREAM ===
+        function applyBoxSettings(boxId) {
+            const box = document.getElementById(boxId);
+            if (!box) return;
+
+            // Lấy các giá trị từ input
+            const title = box.querySelector('.data-box-title-input').value;
+            const boxType = box.querySelector('.data-box-type-select').value;
+            const topic = box.querySelector('.data-box-topic-input').value;
+            const streamUrl = box.querySelector('.data-box-stream-url').value;
+            
+            const oldTopic = box.dataset.topic;
+
+            // Cập nhật title
+            box.querySelector('.data-title').innerText = title || "Dữ liệu";
+            
+            // Cập nhật loại box
+            box.dataset.boxType = boxType;
+
+            // Lấy thẻ video
+            const videoElement = box.querySelector('.data-stream-video');
+
+            // Hủy HLS player cũ (nếu có) trước khi làm gì khác
+            if (videoElement.hlsPlayer) {
+                videoElement.hlsPlayer.destroy();
+                videoElement.hlsPlayer = null;
+            }
+
+            if (boxType === 'mqtt') {
+                // === XỬ LÝ LOẠI MQTT ===
+                videoElement.style.display = 'none'; // Ẩn video
+                
+                // 1. Hủy subscribe topic cũ nếu có và topic mới khác topic cũ
+                if (client && client.connected && oldTopic && oldTopic !== topic) {
+                    client.unsubscribe(oldTopic);
+                    console.log(`Đã hủy sub topic cũ: ${oldTopic}`);
+                }
+
+                // 2. Cập nhật data-attributes
+                box.dataset.topic = topic;
+                box.dataset.streamUrl = "";
+                
+                // 3. Đặt lại giá trị hiển thị
+                box.querySelector('.data-value').innerText = '--';
+
+                // 4. Subscribe topic mới
+                if (client && client.connected && topic) {
+                    client.subscribe(topic, (err) => {
+                        if (err) {
+                            console.error(`Lỗi subscribe topic ${topic}:`, err);
+                            box.querySelector('.data-value').innerText = 'Lỗi Sub!';
+                        } else {
+                            console.log(`Đã subscribe topic: ${topic}`);
+                            box.querySelector('.data-value').innerText = 'OK!';
+                        }
+                    });
+                } else if (!topic) {
+                    box.querySelector('.data-value').innerText = 'Chưa có topic!';
+                } else {
+                    box.querySelector('.data-value').innerText = 'Chưa kết nối!';
+                }
+
+            } else if (boxType === 'stream') {
+                // === XỬ LÝ LOẠI STREAM (DÙNG HLS.JS) ===
+
+                // 1. Hủy subscribe topic MQTT cũ (nếu có)
+                if (client && client.connected && oldTopic) {
+                    client.unsubscribe(oldTopic);
+                    console.log(`Đã hủy sub topic MQTT: ${oldTopic}`);
+                }
+                
+                // 2. Cập nhật data-attributes
+                box.dataset.topic = "";
+                box.dataset.streamUrl = streamUrl;
+                
+                // 3. Đặt lại giá trị MQTT
+                box.querySelector('.data-value').innerText = '--';
+
+                // 4. Đặt src cho stream
+                if (streamUrl) {
+                    videoElement.style.display = 'block'; // Hiện video
+
+                    // Kiểm tra xem trình duyệt có hỗ trợ HLS nguyên bản không (như Safari)
+                    if (videoElement.canPlayType('application/vnd.apple.mpegurl')) {
+                        videoElement.src = streamUrl;
+                        videoElement.play();
+                    } 
+                    // Nếu không (Chrome, Edge, Firefox), dùng HLS.js
+                    else if (Hls.isSupported()) {
+                        let hls = new Hls();
+                        videoElement.hlsPlayer = hls; // Lưu trình phát vào element để sau này hủy
+                        hls.loadSource(streamUrl);
+                        hls.attachMedia(videoElement);
+                        hls.on(Hls.Events.ERROR, function (event, data) {
+                            console.error('Lỗi HLS:', data);
+                        });
+                        videoElement.play();
+                    }
+                } else {
+                    videoElement.style.display = 'none'; // Ẩn video nếu URL rỗng
+                }
+            }
+        }
+        
+        // === (MỚI) HÀM XÓA BOX - ĐÃ CẬP NHẬT ĐỂ DỌN DẸP HLS ===
+        function removeDataBox(boxId) {
+            const box = document.getElementById(boxId);
+            if (!box) return;
+
+            const boxType = box.dataset.boxType;
+            const topicToUnsub = box.dataset.topic;
+            
+            // (MỚI) DỌN DẸP HLS PLAYER TRƯỚC KHI XÓA
+            if (boxType === 'stream') {
+                const videoElement = box.querySelector('.data-stream-video');
+                if (videoElement && videoElement.hlsPlayer) {
+                    videoElement.hlsPlayer.destroy();
+                    console.log(`HLS Player for ${boxId} destroyed.`);
+                }
+            }
+
+            // Xóa box khỏi DOM
+            box.remove(); 
+
+            // Nếu là box MQTT, xử lý unsubscribe
+            if (boxType === 'mqtt' && topicToUnsub) {
+                let isTopicStillNeeded = false;
+                document.querySelectorAll('.data-box').forEach(otherBox => {
+                    if (otherBox.dataset.boxType === 'mqtt' && otherBox.dataset.topic === topicToUnsub) {
+                        isTopicStillNeeded = true;
+                    }
+                });
+
+                if (client && client.connected && !isTopicStillNeeded) {
+                    client.unsubscribe(topicToUnsub, (err) => {
+                        if (err) console.error(`Lỗi unsubscribe ${topicToUnsub}:`, err);
+                        else console.log(`Đã unsubscribe ${topicToUnsub}`);
+                    });
+                }
+            }
+        }
+
+        // === HÀM RESUBSCRIBE (ĐÃ CẬP NHẬT) ===
+        function resubscribeAllTopics() {
+            if (!client || !client.connected) return;
+
+            const topics = new Set();
+            document.querySelectorAll('.data-box').forEach(box => {
+                // Chỉ subscribe lại nếu là box MQTT và có topic
+                if (box.dataset.boxType === 'mqtt' && box.dataset.topic) {
+                    topics.add(box.dataset.topic);
+                }
+            });
+
+            console.log('Đang subscribe lại các topic MQTT:', topics);
+            topics.forEach(topic => {
+                client.subscribe(topic, (err) => {
+                    if (err) console.error(`Lỗi re-subscribe ${topic}:`, err);
+                });
+            });
+        }
+
+        // (Hàm applySettingsAndConnect giữ nguyên)
+        function applySettingsAndConnect() {
+            const SERVER = serverInput.value;
+            const PORT = portInput.value;
+            const USERNAME = userInput.value;
+            const PASSWORD = passInput.value;
+
+            if (!SERVER || !PORT) {
+                alert("Vui lòng nhập Server và Port!");
+                return;
+            }
+
+            const protocol = (PORT == 8884 || PORT == 8883) ? 'wss' : 'ws';
+            const BROKER_URL = `${protocol}://${SERVER}:${PORT}/mqtt`;
+            
+            document.querySelectorAll('.data-value').forEach(el => el.innerText = '--');
+            statusElement.innerHTML = '<span class="status-dot"></span>Đang kết nối...';
+            statusDot.classList.remove('connected');
+            
+            if (client) { 
+                client.end(true, () => { 
+                    console.log('Đã ngắt kết nối cũ.'); 
+                    performConnect(BROKER_URL, USERNAME, PASSWORD); 
+                }); 
+            } 
+            else { 
+                performConnect(BROKER_URL, USERNAME, PASSWORD); 
+            }
+            connectModalOverlay.style.display = 'none'; 
+        }
+
+        // (Hàm performConnect giữ nguyên)
+        function performConnect(brokerUrl, username, password) {
+            const options = { username: username, password: password, clean: true, connectTimeout: 4000, reconnectPeriod: 5000 };
+            
+            try {
+                client = mqtt.connect(brokerUrl, options); 
+            } catch (error) {
+                console.error("Lỗi khi khởi tạo kết nối:", error);
+                statusElement.innerHTML = `<span class="status-dot"></span>Lỗi URL`;
+                return;
+            }
+
+            client.on('connect', () => {
+                console.log('✅ Đã kết nối thành công!');
+                statusElement.innerHTML = `<span class="status-dot connected"></span>Đã kết nối`;
+                resubscribeAllTopics();
+            });
+
+            // === HÀM ON MESSAGE (ĐÃ CẬP NHẬT) ===
+            client.on('message', (receivedTopic, message) => {
+                const dataString = message.toString();
+                console.log(`Tin nhắn mới từ ${receivedTopic}: ${dataString}`);
+
+                document.querySelectorAll('.data-box').forEach(box => {
+                    const boxTopic = box.dataset.topic;
+                    const boxType = box.dataset.boxType;
+                    
+                    // Chỉ cập nhật nếu box là loại MQTT và đúng topic
+                    if (boxType === 'mqtt' && boxTopic === receivedTopic) {
+                        const valueElement = box.querySelector('.data-value');
+                        valueElement.innerText = dataString;
+                    }
+                });
+            });
+            
+            client.on('error', (err) => { 
+                console.error('Lỗi MQTT:', err); 
+                statusElement.innerHTML = `<span class="status-dot"></span>Lỗi kết nối`; 
+            });
+            client.on('offline', () => { 
+                console.warn('⚠️ Mất kết nối broker'); 
+                statusElement.innerHTML = `<span class="status-dot"></span>Mất kết nối`; 
+            });
+            client.on('reconnect', () => { 
+                statusElement.innerHTML = '<span class="status-dot"></span>Đang thử lại...'; 
+            });
+        }
+    </script>
+
+</body>
+</html>
